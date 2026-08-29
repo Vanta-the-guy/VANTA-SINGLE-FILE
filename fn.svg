@@ -1,0 +1,235 @@
+    <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+      <foreignObject width="100%" height="100%">
+        <html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous" />
+            <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
+            <title>Simple Scramjet Browser</title>
+            <script>
+              (function () {
+                const XHTML_NS = "http://www.w3.org/1999/xhtml";
+                const root = document.querySelector("foreignObject").firstElementChild;
+                const originalCreateElement = document.createElement.bind(document);
+                const originalCreateElementNS = document.createElementNS.bind(document);
+
+                Object.defineProperty(document, "head", {
+                  get() { return root.querySelector("head"); },
+                  configurable: true
+                });
+                Object.defineProperty(document, "body", {
+                  get() { return root.querySelector("body"); },
+                  configurable: true
+                });
+                Object.defineProperty(document, "documentElement", {
+                  get() { return root; },
+                  configurable: true
+                });
+
+                document.createElement = function (tagName, options) {
+                  if (typeof tagName === "string") {
+                    return originalCreateElementNS(XHTML_NS, tagName, options);
+                  }
+                  return originalCreateElement(tagName, options);
+                };
+
+                document.createElementNS = function (namespaceURI, qualifiedName, options) {
+                  if (namespaceURI == null || namespaceURI === XHTML_NS) {
+                    return originalCreateElementNS(XHTML_NS, qualifiedName, options);
+                  }
+                  return originalCreateElementNS(namespaceURI, qualifiedName, options);
+                };
+              })();
+            </script>
+            <style>
+              * {
+                margin: 0;
+                padding: 0;
+                box-sizing: border-box;
+              }
+
+              html, body {
+                width: 100%;
+                height: 100%;
+                background: #1a1a1a;
+                overflow: hidden;
+                font-family: system-ui, -apple-system, sans-serif;
+              }
+
+              .container {
+                display: flex;
+                flex-direction: column;
+                height: 100vh;
+              }
+
+              .toolbar {
+                display: flex;
+                gap: 8px;
+                padding: 12px;
+                background: #2d2d2d;
+                border-bottom: 1px solid #3d3d3d;
+                align-items: center;
+              }
+
+              .nav-buttons {
+                display: flex;
+                gap: 4px;
+              }
+
+              button {
+                background: #3d3d3d;
+                border: none;
+                color: white;
+                padding: 8px 12px;
+                border-radius: 6px;
+                cursor: pointer;
+                font-size: 14px;
+                transition: all 0.2s;
+              }
+
+              button:hover {
+                background: #4d4d4d;
+              }
+
+              button:active {
+                transform: scale(0.95);
+              }
+
+              input {
+                flex: 1;
+                padding: 8px 12px;
+                border-radius: 6px;
+                border: 1px solid #3d3d3d;
+                background: #1a1a1a;
+                color: white;
+                font-size: 14px;
+                outline: none;
+              }
+
+              input:focus {
+                border-color: #0066cc;
+              }
+
+              .status {
+                padding: 4px 12px;
+                background: #3d3d3d;
+                border-radius: 6px;
+                font-size: 12px;
+                color: #aaa;
+              }
+
+              iframe {
+                width: 100%;
+                flex: 1;
+                border: none;
+                background: white;
+              }
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <div class="toolbar">
+                <div class="nav-buttons">
+                  <button id="backBtn" title="Back">←</button>
+                  <button id="forwardBtn" title="Forward">→</button>
+                  <button id="reloadBtn" title="Reload">↻</button>
+                </div>
+                <input type="text" id="urlInput" placeholder="Enter URL..." value="https://example.com" />
+                <button id="goBtn">Go</button>
+                <div class="status" id="status">Ready</div>
+              </div>
+              <iframe id="browserFrame" title="Scramjet Browser"></iframe>
+            </div>
+
+            <script src="https://cdn.jsdelivr.net/gh/Vanta-the-guy/VANTA-SINGLE-FILE@main/scramjet/scramjet.js"></script>
+            <script src="https://cdn.jsdelivr.net/gh/Vanta-the-guy/VANTA-SINGLE-FILE@main/controller/controller.api.js"></script>
+            <script src="https://cdn.jsdelivr.net/npm/@mercuryworkshop/epoxy-transport@3.0.1/dist/index.js"></script>
+
+            <script>
+              const CDN_BASE = "https://cdn.jsdelivr.net/gh/Vanta-the-guy/VANTA-SINGLE-FILE@main";
+
+              if (window.$scramjetController?.config) {
+                window.$scramjetController.config.scramjetPath = `${CDN_BASE}/scramjet/scramjet.js`;
+                window.$scramjetController.config.wasmPath = `${CDN_BASE}/scramjet/scramjet.wasm`;
+                window.$scramjetController.config.injectPath = `${CDN_BASE}/controller/controller.inject.js`;
+              }
+
+              const { Controller } = $scramjetController;
+              const { defaultConfig } = $scramjet;
+              const EpoxyTransport = self.EpoxyTransport.default;
+
+              const iframe = document.getElementById("browserFrame");
+              const urlInput = document.getElementById("urlInput");
+              const statusEl = document.getElementById("status");
+
+              let scramjet = null;
+              let frame = null;
+
+              function setStatus(t, err = false) {
+                statusEl.textContent = t;
+                statusEl.style.color = err ? "#ff6b6b" : "#aaa";
+              }
+
+              function norm(u) {
+                return u.startsWith("http") ? u : "https://" + u;
+              }
+
+              async function init() {
+                try {
+                  setStatus("Initializing...");
+                  await navigator.serviceWorker.ready;
+
+                  const serviceworker = navigator.serviceWorker.controller ?? (await navigator.serviceWorker.ready).active;
+
+                  const transport = new EpoxyTransport({
+                    wisp: "wss://wisp.mercurywork.shop/"
+                  });
+
+                  await transport.init();
+
+                  scramjet = new Controller({
+                    serviceworker,
+                    transport,
+                    scramjetConfig: defaultConfig
+                  });
+
+                  await scramjet.wait();
+
+                  frame = scramjet.createFrame(iframe);
+                  frame.go("https://example.com");
+                  setStatus("Ready");
+                } catch (e) {
+                  console.error(e);
+                  setStatus(e.message || "Failed to initialize Scramjet", true);
+                }
+              }
+
+              function go() {
+                const url = norm(urlInput.value);
+                urlInput.value = url;
+                frame?.go(url);
+              }
+
+              document.getElementById("goBtn").onclick = go;
+              urlInput.addEventListener("keydown", e => {
+                if (e.key === "Enter") go();
+              });
+
+              if (location.protocol === "file:") {
+                setStatus("Open this page over HTTP/localhost, not file://", true);
+              } else if ("serviceWorker" in navigator) {
+                navigator.serviceWorker.register("/sw.js", { scope: "/" })
+                  .then(() => init())
+                  .catch((e) => {
+                    console.error(e);
+                    setStatus(e.message || "Service worker registration failed", true);
+                  });
+              } else {
+                setStatus("No service worker support", true);
+              }
+            </script>
+          </body>
+        </html>
+      </foreignObject>
+    </svg>
